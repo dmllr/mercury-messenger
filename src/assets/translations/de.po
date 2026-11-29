@@ -135,7 +135,7 @@ msgstr "Mikrofonberechtigung ist erforderlich, um den Anruf anzunehmen."
 msgid "incoming_call_cam_missing"
 msgstr "Kameraberechtigung fehlt. Nur Audio."
 msgid "call_duration_format_short"
-msgstr " (%02d:%02d)"
+msgstr " (%1$02d:%2$02d)"
 msgid "return_to_call"
 msgstr "Anruf läuft. Zum Zurückkehren tippen."
 

@@ -12,7 +12,7 @@ import androidx.compose.material.icons.automirrored.filled.Help
 import androidx.compose.material.icons.filled.Feedback
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
@@ -159,7 +159,7 @@ fun ProfileMenu(
       supportingContent = { Text(stringResource(id = R.string.profile_menu_licenses_description)) },
       leadingContent = {
         Icon(
-          Icons.Filled.ReceiptLong,
+          Icons.AutoMirrored.Filled.ReceiptLong,
           contentDescription = stringResource(id = R.string.profile_menu_licenses_title)
         )
       },

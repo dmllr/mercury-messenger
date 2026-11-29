@@ -135,7 +135,7 @@ msgstr "전화를 받으려면 마이크 권한이 필요합니다."
 msgid "incoming_call_cam_missing"
 msgstr "카메라 권한이 없습니다. 오디오 전용."
 msgid "call_duration_format_short"
-msgstr " (%02d:%02d)"
+msgstr " (%1$02d:%2$02d)"
 msgid "return_to_call"
 msgstr "통화 중입니다. 탭하여 돌아가기."
 

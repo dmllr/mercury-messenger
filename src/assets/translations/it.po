@@ -135,7 +135,7 @@ msgstr "È necessaria l'autorizzazione del microfono per accettare la chiamata."
 msgid "incoming_call_cam_missing"
 msgstr "Autorizzazione fotocamera mancante. Solo audio."
 msgid "call_duration_format_short"
-msgstr " (%02d:%02d)"
+msgstr " (%1$02d:%2$02d)"
 msgid "return_to_call"
 msgstr "Chiamata in corso. Tocca per tornare."
 

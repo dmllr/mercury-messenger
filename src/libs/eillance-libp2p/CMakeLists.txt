@@ -3,6 +3,15 @@ project(eillance-libp2p)
 
 set(CARGO_TARGET_DIR "${CMAKE_CURRENT_BINARY_DIR}/cargo")
 
+# Look in the default rustup location too.
+find_program(CARGO_EXECUTABLE cargo
+    HINTS "$ENV{CARGO_HOME}/bin" "$ENV{USERPROFILE}/.cargo/bin" "$ENV{HOME}/.cargo/bin")
+if(NOT CARGO_EXECUTABLE)
+    message(FATAL_ERROR "cargo not found. Install Rust via https://rustup.rs and add the required targets "
+        "(e.g. `rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android`), "
+        "or set CARGO_EXECUTABLE to the cargo binary.")
+endif()
+
 if(ANDROID)
     if(CMAKE_ANDROID_ARCH_ABI STREQUAL "arm64-v8a")
         set(RUST_TARGET "aarch64-linux-android")
@@ -34,7 +43,7 @@ if(ANDROID)
             "AR_${RUST_TARGET_ENV}=${CMAKE_AR}" 
             "CFLAGS_${RUST_TARGET_ENV}=--target=${CMAKE_C_COMPILER_TARGET}"
             "CXXFLAGS_${RUST_TARGET_ENV}=--target=${CMAKE_C_COMPILER_TARGET}"
-            cargo build --release --target ${RUST_TARGET} --target-dir "${CARGO_TARGET_DIR}"
+            "${CARGO_EXECUTABLE}" build --release --target ${RUST_TARGET} --target-dir "${CARGO_TARGET_DIR}"
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
         DEPENDS
             "${CMAKE_CURRENT_SOURCE_DIR}/src/behaviour.rs"
@@ -67,7 +76,7 @@ else()
 
     add_custom_command(
         OUTPUT "${LIBP2P_STATIC_LIB}"
-        COMMAND cargo build --release ${CARGO_TARGET_ARG} --target-dir "${CARGO_TARGET_DIR}"
+        COMMAND "${CARGO_EXECUTABLE}" build --release ${CARGO_TARGET_ARG} --target-dir "${CARGO_TARGET_DIR}"
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
         DEPENDS
             "${CMAKE_CURRENT_SOURCE_DIR}/src/behaviour.rs"
