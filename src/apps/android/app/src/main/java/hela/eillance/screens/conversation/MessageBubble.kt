@@ -342,7 +342,7 @@ fun MessageBubble(
             )
           } else if (!entry.content.isNullOrBlank()) {
             val styledContent = remember(entry.content) {
-              buildMessageContent(entry.content ?: "")
+              buildMessageContent(entry.content)
             }
 
             Text(

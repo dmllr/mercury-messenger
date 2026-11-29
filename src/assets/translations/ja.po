@@ -135,7 +135,7 @@ msgstr "通話に応答するにはマイクの許可が必要です。"
 msgid "incoming_call_cam_missing"
 msgstr "カメラの許可がありません。音声のみ。"
 msgid "call_duration_format_short"
-msgstr " (%02d:%02d)"
+msgstr " (%1$02d:%2$02d)"
 msgid "return_to_call"
 msgstr "通話中。タップして戻る。"
 

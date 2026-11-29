@@ -85,7 +85,7 @@ class MessengerActivity : ComponentActivity() {
 
   private fun updateLockScreenPolicy() {
     val callState = hela.eillance.events.NativeEventBus.callState.value
-    val isActiveCall = callState?.isInCall == true || callState?.isConnecting == true
+    val isActiveCall = callState.isInCall || callState.isConnecting
 
     setShowWhenLocked(isActiveCall)
     setTurnScreenOn(isActiveCall)

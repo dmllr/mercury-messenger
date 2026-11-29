@@ -135,7 +135,7 @@ msgstr "接受通话需要麦克风权限。"
 msgid "incoming_call_cam_missing"
 msgstr "缺少摄像头权限。仅音频。"
 msgid "call_duration_format_short"
-msgstr " (%02d:%02d)"
+msgstr " (%1$02d:%2$02d)"
 msgid "return_to_call"
 msgstr "通话中。点击返回。"
 

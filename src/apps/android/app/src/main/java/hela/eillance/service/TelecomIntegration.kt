@@ -28,6 +28,7 @@ class TelecomIntegration(private val context: Context) {
       return
     }
 
+    // TODO: CAPABILITY_SELF_MANAGED is deprecated in favour of androidx.core:core-telecom (CallsManager);
     val builder =
       PhoneAccount.builder(phoneAccountHandle, context.getString(R.string.telecom_account_name))
         .setCapabilities(PhoneAccount.CAPABILITY_SELF_MANAGED)

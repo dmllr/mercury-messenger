@@ -135,7 +135,7 @@ msgstr "إذن الميكروفون مطلوب لقبول المكالمة."
 msgid "incoming_call_cam_missing"
 msgstr "إذن الكاميرا مفقود. صوت فقط."
 msgid "call_duration_format_short"
-msgstr " (%02d:%02d)"
+msgstr " (%1$02d:%2$02d)"
 msgid "return_to_call"
 msgstr "المكالمة جارية. انقر للعودة."
 
