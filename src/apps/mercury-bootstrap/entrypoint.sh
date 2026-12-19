@@ -6,6 +6,7 @@ TURN_PORT="${MERCURY_TURN_PORT:-${TURN_PORT:-}}"
 TURN_PORT_RANGE="${MERCURY_TURN_PORT_RANGE:-${TURN_PORT_RANGE:-}}"
 IDENTITY_FILE="${MERCURY_IDENTITY_FILE:-${IDENTITY_FILE:-}}"
 LOG_LEVEL="${MERCURY_LOG_LEVEL:-${LOG_LEVEL:-}}"
+LOG_FILE="${MERCURY_LOG_FILE:-${LOG_FILE:-}}"
 
 has_flag() {
   local flag="$1"
@@ -43,6 +44,10 @@ fi
 
 if [[ -n "$LOG_LEVEL" ]] && ! has_flag "--log-level" "$@"; then
   args+=(--log-level "$LOG_LEVEL")
+fi
+
+if [[ -n "$LOG_FILE" ]] && ! has_flag "--log-file" "$@"; then
+  args+=(--log-file "$LOG_FILE")
 fi
 
 exec /app/mercury-bootstrap "${args[@]}" "$@"

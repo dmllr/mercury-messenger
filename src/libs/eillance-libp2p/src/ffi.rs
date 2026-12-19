@@ -38,6 +38,33 @@ const RESTART_BASE_DELAY: std::time::Duration = std::time::Duration::from_secs(5
 const RESTART_MAX_DELAY: std::time::Duration = std::time::Duration::from_secs(300);
 const RESTART_BACKOFF_RESET: std::time::Duration = std::time::Duration::from_secs(600);
 
+/// Where the most recent panic happened. The payload caught by `catch_unwind` carries only the
+/// message, so a hook records the location for the crash log.
+static LAST_PANIC_LOCATION: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+fn install_panic_location_hook() {
+  static ONCE: std::sync::Once = std::sync::Once::new();
+  ONCE.call_once(|| {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+      if let Some(location) = info.location() {
+        if let Ok(mut last) = LAST_PANIC_LOCATION.lock() {
+          *last = Some(location.to_string());
+        }
+      }
+      previous(info);
+    }));
+  });
+}
+
+fn take_panic_location() -> String {
+  LAST_PANIC_LOCATION
+    .lock()
+    .ok()
+    .and_then(|mut last| last.take())
+    .unwrap_or_else(|| "unknown location".to_string())
+}
+
 fn panic_message(panic: &(dyn std::any::Any + Send)) -> String {
   if let Some(s) = panic.downcast_ref::<&str>() {
     (*s).to_string()
@@ -330,6 +357,7 @@ pub extern "C" fn eillance_libp2p_node_start(ptr: *mut c_void) {
       let callbacks = node.callbacks.clone();
       let role = node.role;
       let setup = node.setup.clone();
+      install_panic_location_hook();
 
       node.runtime.spawn(async move {
         let mut rx = rx;
@@ -373,7 +401,8 @@ pub extern "C" fn eillance_libp2p_node_start(ptr: *mut c_void) {
           crate::node_log!(
             &callbacks,
             1,
-            "libp2p event loop crashed: {}. Restarting the node in {}s",
+            "libp2p event loop crashed at {}: {}. Restarting the node in {}s",
+            take_panic_location(),
             panic_message(panic.as_ref()),
             delay.as_secs()
           );
