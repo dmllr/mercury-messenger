@@ -7,6 +7,13 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 use tokio::sync::mpsc;
 
+/// Addresses remembered per peer. Every inbound connection is seen from a new ephemeral port,
+/// so without a cap a long-lived node collects one address per reconnect, forever.
+const MAX_KNOWN_ADDRS_PER_PEER: usize = 16;
+
+/// Stats ticks (15 s each) between maintenance passes: provider purge and routing-table prune.
+const MAINTENANCE_TICKS: u64 = 40;
+
 pub(crate) fn is_bootstrap_direct_ip(addr: &Multiaddr, bootstrap_addrs: &HashSet<Multiaddr>) -> bool {
   let has_circuit = addr
     .iter()
@@ -47,6 +54,8 @@ pub struct EventLoopState {
   pub has_bootstrapped: bool,
   pub providing_keys: HashSet<Vec<u8>>,
   pub pending_provider_queries: HashMap<Vec<u8>, std::time::Instant>,
+  /// Peers that advertised our Kademlia protocol via identify, i.e. nodes in server mode.
+  pub dht_servers: HashSet<PeerId>,
 }
 
 impl EventLoopState {
@@ -77,7 +86,69 @@ impl EventLoopState {
       has_bootstrapped: false,
       providing_keys: HashSet::new(),
       pending_provider_queries: HashMap::new(),
+      dht_servers: HashSet::new(),
     }
+  }
+
+  pub fn remember_address(&mut self, peer: PeerId, addr: Multiaddr) {
+    let addrs = self.known_addresses.entry(peer).or_default();
+    if addrs.contains(&addr) {
+      return;
+    }
+    if addrs.len() >= MAX_KNOWN_ADDRS_PER_PEER {
+      if let Some(victim) = addrs.iter().next().cloned() {
+        addrs.remove(&victim);
+      }
+    }
+    addrs.insert(addr);
+  }
+
+  /// Whether a peer belongs in the Kademlia routing table while disconnected.
+  ///
+  /// Clients run Kademlia in client mode: they never answer DHT requests. They are added to the
+  /// routing table while connected so their current addresses can be looked up. Once they are gone,
+  /// the entry only points at a dead NAT port. libp2p-kad marks such entries disconnected but never
+  /// removes them. On a node that runs for weeks they pile up: FIND_NODE answers fill with dead
+  /// peers, queries spend their whole timeout dialing them, and StartProviding times out before
+  /// any record is stored, so peers can no longer find each other.
+  pub fn keeps_routing_entry(&self, peer: &PeerId) -> bool {
+    self.dht_servers.contains(peer)
+      || self.explicit_bootstrap_peers.contains(peer)
+      || self.pending_dials.contains_key(peer)
+  }
+
+  /// Drops a disconnected non-DHT peer from the Kademlia routing table.
+  pub fn forget_routing_entry(&self, peer: &PeerId, swarm: &mut Swarm<MercuryBehaviour>) {
+    if !swarm.is_connected(peer) && !self.keeps_routing_entry(peer) {
+      swarm.behaviour_mut().kademlia.remove_peer(peer);
+    }
+  }
+
+  /// Periodic cleanup of state that otherwise only grows on long-running nodes.
+  pub fn run_maintenance(&mut self, swarm: &mut Swarm<MercuryBehaviour>, callbacks: &Callbacks) {
+    let mut stale = Vec::new();
+    for bucket in swarm.behaviour_mut().kademlia.kbuckets() {
+      for entry in bucket.iter() {
+        stale.push(*entry.node.key.preimage());
+      }
+    }
+    stale.retain(|peer| !swarm.is_connected(peer) && !self.keeps_routing_entry(peer));
+    for peer in &stale {
+      swarm.behaviour_mut().kademlia.remove_peer(peer);
+    }
+
+    let store = swarm.behaviour_mut().kademlia.store_mut();
+    let purged = store.purge_expired_providers(std::time::Instant::now());
+    let provider_keys = store.provider_key_count();
+
+    crate::node_log!(
+      callbacks,
+      4,
+      "Maintenance: pruned {} stale routing entries, purged {} expired provider records ({} provider keys stored)",
+      stale.len(),
+      purged,
+      provider_keys
+    );
   }
 
   pub fn do_dial(&mut self, peer_val: PeerId, swarm: &mut Swarm<MercuryBehaviour>, callbacks: &Callbacks) {
@@ -151,7 +222,7 @@ impl EventLoopState {
 
 pub async fn run_event_loop(
   mut swarm: Swarm<MercuryBehaviour>,
-  mut rx: mpsc::UnboundedReceiver<Command>,
+  rx: &mut mpsc::UnboundedReceiver<Command>,
   tx: mpsc::UnboundedSender<Command>,
   callbacks: Callbacks,
   role: NodeRole,
@@ -228,6 +299,10 @@ pub async fn run_event_loop(
                 dht_peers += bucket.num_entries();
             }
             state.tick_counter = state.tick_counter.wrapping_add(1);
+
+            if state.tick_counter % MAINTENANCE_TICKS == 0 {
+                state.run_maintenance(&mut swarm, &callbacks);
+            }
 
             if state.tick_counter % 240 == 0 || (bootstrap_connected < state.explicit_bootstrap_urls.len() && state.tick_counter % 4 == 0) {
                 for addr in &state.explicit_bootstrap_urls {
@@ -414,7 +489,7 @@ fn handle_command(
         }
         if let Some(peer_id) = p2p_peer_id {
           state.explicit_bootstrap_peers.insert(peer_id);
-          state.known_addresses.entry(peer_id).or_default().insert(addr.clone());
+          state.remember_address(peer_id, addr.clone());
           swarm.behaviour_mut().kademlia.add_address(&peer_id, addr.clone());
         }
         if let Err(e) = swarm.dial(addr.clone()) {

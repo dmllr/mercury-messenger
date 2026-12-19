@@ -6,11 +6,12 @@ use std::str::FromStr;
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc;
 
-use libp2p::{Multiaddr, SwarmBuilder, identity, noise, tcp, yamux};
+use futures::FutureExt;
+use libp2p::{Multiaddr, Swarm, SwarmBuilder, identity, noise, tcp, yamux};
 
-use crate::behaviour::build_behaviour;
+use crate::behaviour::{MercuryBehaviour, build_behaviour};
 use crate::event_loop::run_event_loop;
-use crate::node::Node;
+use crate::node::{Node, lock_setup};
 use crate::types::{Callbacks, Command, NodeRole};
 use crate::utils::{hex_decode, pubkey_to_peerid};
 
@@ -31,6 +32,43 @@ where
       default
     }
   }
+}
+
+const RESTART_BASE_DELAY: std::time::Duration = std::time::Duration::from_secs(5);
+const RESTART_MAX_DELAY: std::time::Duration = std::time::Duration::from_secs(300);
+const RESTART_BACKOFF_RESET: std::time::Duration = std::time::Duration::from_secs(600);
+
+fn panic_message(panic: &(dyn std::any::Any + Send)) -> String {
+  if let Some(s) = panic.downcast_ref::<&str>() {
+    (*s).to_string()
+  } else if let Some(s) = panic.downcast_ref::<String>() {
+    s.clone()
+  } else {
+    "unknown panic payload".to_string()
+  }
+}
+
+fn build_swarm(local_key: identity::Keypair, role: NodeRole) -> Result<Swarm<MercuryBehaviour>, String> {
+  let build_yamux = || {
+    let mut cfg = yamux::Config::default();
+    cfg.set_max_num_streams(2048);
+    #[allow(deprecated)]
+    cfg.set_receive_window_size(4 * 1024 * 1024);
+    cfg
+  };
+
+  Ok(
+    SwarmBuilder::with_existing_identity(local_key)
+      .with_tokio()
+      .with_tcp(tcp::Config::default(), noise::Config::new, build_yamux)
+      .map_err(|e| format!("Failed to configure tcp transport: {:?}", e))?
+      .with_relay_client(noise::Config::new, build_yamux)
+      .map_err(|e| format!("Failed to configure relay client: {:?}", e))?
+      .with_behaviour(|key, relay_client| build_behaviour(key, relay_client, role))
+      .map_err(|e| format!("Failed to build swarm behaviour: {:?}", e))?
+      .with_swarm_config(|c| c.with_idle_connection_timeout(std::time::Duration::from_secs(3600)))
+      .build(),
+  )
 }
 
 #[no_mangle]
@@ -69,6 +107,7 @@ pub extern "C" fn eillance_libp2p_node_new(secret_key: *const u8, role_val: i32)
         callbacks: Callbacks::default(),
         turn_port: None,
         turn_port_range: None,
+        setup: Default::default(),
       });
       Box::into_raw(node) as *mut c_void
     }),
@@ -123,6 +162,7 @@ pub extern "C" fn eillance_libp2p_node_start_providing(ptr: *mut c_void, key_hex
       if let Ok(hex_str) = unsafe { CStr::from_ptr(key_hex) }.to_str() {
         if let Ok(key_bytes) = hex_decode(hex_str) {
           if let Some(tx) = &node.command_tx {
+            lock_setup(&node.setup).record_providing(key_bytes.clone());
             let _ = tx.send(Command::StartProviding(key_bytes));
           }
         }
@@ -217,6 +257,7 @@ pub extern "C" fn eillance_libp2p_node_set_turn_eligibility(ptr: *mut c_void, el
         return;
       }
       let node = unsafe { &mut *(ptr as *mut Node) };
+      lock_setup(&node.setup).turn_eligible = Some(eligible);
       if let Some(tx) = &node.command_tx {
         let _ = tx.send(Command::SetTurnEligibility(eligible));
       }
@@ -238,6 +279,7 @@ pub extern "C" fn eillance_libp2p_node_set_turn_port(ptr: *mut c_void, port: u16
         return;
       }
       node.turn_port = Some(port);
+      lock_setup(&node.setup).turn_port = Some(port);
       if let Some(tx) = &node.command_tx {
         let _ = tx.send(Command::SetTurnPort(port));
       }
@@ -259,6 +301,7 @@ pub extern "C" fn eillance_libp2p_node_set_turn_port_range(ptr: *mut c_void, min
         return;
       }
       node.turn_port_range = Some((min_port, max_port));
+      lock_setup(&node.setup).turn_port_range = Some((min_port, max_port));
       if let Some(tx) = &node.command_tx {
         let _ = tx.send(Command::SetTurnPortRange(min_port, max_port));
       }
@@ -286,54 +329,61 @@ pub extern "C" fn eillance_libp2p_node_start(ptr: *mut c_void) {
       let local_key = node.keypair.clone();
       let callbacks = node.callbacks.clone();
       let role = node.role;
-      let initial_turn_port = node.turn_port;
-      let initial_turn_port_range = node.turn_port_range;
+      let setup = node.setup.clone();
 
       node.runtime.spawn(async move {
-        let tcp_cfg = tcp::Config::default();
-        let build_yamux = || {
-          let mut cfg = yamux::Config::default();
-          cfg.set_max_num_streams(2048);
-          #[allow(deprecated)]
-          cfg.set_receive_window_size(4 * 1024 * 1024);
-          cfg
-        };
-
-        let swarm = match SwarmBuilder::with_existing_identity(local_key.clone())
-          .with_tokio()
-          .with_tcp(tcp_cfg, noise::Config::new, build_yamux)
-        {
-          Ok(b) => match b.with_relay_client(noise::Config::new, build_yamux) {
-            Ok(b) => match b.with_behaviour(|key, relay_client| build_behaviour(key, relay_client, role)) {
-              Ok(b) => b
-                .with_swarm_config(|c| c.with_idle_connection_timeout(std::time::Duration::from_secs(3600)))
-                .build(),
-              Err(e) => {
-                eprintln!("Failed to build swarm behaviour: {:?}", e);
-                return;
-              }
-            },
+        let mut rx = rx;
+        let mut restarts: u32 = 0;
+        loop {
+          let swarm = match build_swarm(local_key.clone(), role) {
+            Ok(swarm) => swarm,
             Err(e) => {
-              eprintln!("Failed to configure relay client: {:?}", e);
+              crate::node_log!(&callbacks, 1, "{}", e);
               return;
             }
-          },
-          Err(e) => {
-            eprintln!("Failed to configure tcp transport: {:?}", e);
-            return;
-          }
-        };
+          };
+          let (turn_port, turn_port_range) = {
+            let setup = lock_setup(&setup);
+            (setup.turn_port, setup.turn_port_range)
+          };
 
-        run_event_loop(
-          swarm,
-          rx,
-          tx,
-          callbacks,
-          role,
-          initial_turn_port,
-          initial_turn_port_range,
-        )
-        .await;
+          let started = std::time::Instant::now();
+          let run = run_event_loop(
+            swarm,
+            &mut rx,
+            tx.clone(),
+            callbacks.clone(),
+            role,
+            turn_port,
+            turn_port_range,
+          );
+          // A panic inside the event loop used to end this task silently: the process kept
+          // running, but the swarm and its listeners were gone. Restart it instead.
+          let Err(panic) = AssertUnwindSafe(run).catch_unwind().await else {
+            break;
+          };
+
+          if started.elapsed() > RESTART_BACKOFF_RESET {
+            restarts = 0;
+          }
+          let delay = RESTART_BASE_DELAY
+            .saturating_mul(1 << restarts.min(6))
+            .min(RESTART_MAX_DELAY);
+          restarts = restarts.saturating_add(1);
+          crate::node_log!(
+            &callbacks,
+            1,
+            "libp2p event loop crashed: {}. Restarting the node in {}s",
+            panic_message(panic.as_ref()),
+            delay.as_secs()
+          );
+          tokio::time::sleep(delay).await;
+
+          let replay = lock_setup(&setup).replay();
+          for cmd in replay {
+            let _ = tx.send(cmd);
+          }
+        }
       });
     }),
     (),
@@ -484,6 +534,7 @@ pub extern "C" fn eillance_libp2p_node_add_bootstrap_node(ptr: *mut c_void, mult
       if let Ok(addr_str) = unsafe { CStr::from_ptr(multiaddr) }.to_str() {
         if let Ok(addr) = Multiaddr::from_str(addr_str) {
           if let Some(tx) = &node.command_tx {
+            lock_setup(&node.setup).record_bootstrap(addr.clone());
             let _ = tx.send(Command::AddBootstrap(addr));
           }
         }
@@ -504,6 +555,7 @@ pub extern "C" fn eillance_libp2p_node_listen(ptr: *mut c_void, multiaddr: *cons
       if let Ok(addr_str) = unsafe { CStr::from_ptr(multiaddr) }.to_str() {
         if let Ok(addr) = Multiaddr::from_str(addr_str) {
           if let Some(tx) = &node.command_tx {
+            lock_setup(&node.setup).record_listen(addr.clone());
             let _ = tx.send(Command::Listen(addr));
           }
         }

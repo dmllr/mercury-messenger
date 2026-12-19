@@ -1,19 +1,27 @@
 use crate::types::{NodeRole, TurnAuthRequest, TurnAuthResponse};
 use libp2p::{
   PeerId, StreamProtocol, autonat, dcutr, identify,
-  kad::{self, Behaviour as Kademlia, Config as KademliaConfig, store::MemoryStore},
+  kad::{self, Behaviour as Kademlia, Config as KademliaConfig, store::MemoryStoreConfig},
   mdns, ping, relay,
   request_response::{self, ProtocolSupport},
   swarm::NetworkBehaviour,
 };
 use std::time::Duration;
 
+use crate::store::MercuryStore;
+
+pub const KAD_PROTOCOL: &str = "/mercury/kad/1.0.0";
+
+/// Distinct provider keys a bootstrap node can hold. Every account publishes its own key, so the
+/// libp2p default (1024) is a hard cap on how many accounts can be found through one node.
+const BOOTSTRAP_MAX_PROVIDER_KEYS: usize = 1 << 16;
+
 #[derive(NetworkBehaviour)]
 pub struct MercuryBehaviour {
   pub relay_client: relay::client::Behaviour,
   pub relay_server: relay::Behaviour,
   pub dcutr: dcutr::Behaviour,
-  pub kademlia: Kademlia<MemoryStore>,
+  pub kademlia: Kademlia<MercuryStore>,
   pub chat: request_response::cbor::Behaviour<Vec<u8>, Vec<u8>>,
   pub file: request_response::cbor::Behaviour<Vec<u8>, Vec<u8>>,
   pub turn_auth: request_response::cbor::Behaviour<TurnAuthRequest, TurnAuthResponse>,
@@ -40,11 +48,15 @@ pub fn build_behaviour(
   }
 
   kad_config.set_replication_factor(std::num::NonZeroUsize::new(4).unwrap());
-  kad_config.set_protocol_names(vec![StreamProtocol::new("/mercury/kad/1.0.0")]);
+  kad_config.set_protocol_names(vec![StreamProtocol::new(KAD_PROTOCOL)]);
 
-  let mut kademlia = Kademlia::with_config(peer_id, MemoryStore::new(peer_id), kad_config);
+  let mut store_config = MemoryStoreConfig::default();
+  if is_bootstrap {
+    store_config.max_provided_keys = BOOTSTRAP_MAX_PROVIDER_KEYS;
+  }
+  let store = MercuryStore::new(peer_id, store_config);
+  let mut kademlia = Kademlia::with_config(peer_id, store, kad_config);
 
-  let is_bootstrap = matches!(role, NodeRole::BootstrapNode);
   if is_bootstrap {
     kademlia.set_mode(Some(kad::Mode::Server));
   } else {

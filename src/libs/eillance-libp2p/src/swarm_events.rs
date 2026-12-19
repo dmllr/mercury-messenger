@@ -158,6 +158,7 @@ fn handle_connection_established(
   callbacks: &Callbacks,
   role: NodeRole,
 ) {
+  let is_dialer = endpoint.is_dialer();
   let mut remote_addr = endpoint.get_remote_address().clone();
 
   if !remote_addr.iter().any(|p| {
@@ -212,15 +213,15 @@ fn handle_connection_established(
     .count();
   let is_circuit = circuit_count > 0;
   if circuit_count <= 1 {
-    state
-      .known_addresses
-      .entry(peer_id)
-      .or_default()
-      .insert(remote_addr.clone());
-    swarm
-      .behaviour_mut()
-      .kademlia
-      .add_address(&peer_id, remote_addr.clone());
+    state.remember_address(peer_id, remote_addr.clone());
+    // The remote address of an inbound TCP connection is the peer's ephemeral source port: nobody
+    // else can dial it, so it must not be handed out to the DHT (libp2p-kad follows the same rule).
+    if is_dialer || is_circuit {
+      swarm
+        .behaviour_mut()
+        .kademlia
+        .add_address(&peer_id, remote_addr.clone());
+    }
   }
   crate::node_log!(callbacks, 3, "Connection established with {}", peer_id);
 
@@ -283,6 +284,7 @@ fn handle_connection_closed(
     }
 
     state.active_relay_peers.remove(&peer_id);
+    state.forget_routing_entry(&peer_id, swarm);
     notify_disconnected(callbacks, swarm, &peer_id);
   }
 }
@@ -301,6 +303,11 @@ fn handle_identify(
       peer_id,
       info.listen_addrs
     );
+    if info.protocols.iter().any(|p| p.as_ref() == crate::behaviour::KAD_PROTOCOL) {
+      state.dht_servers.insert(peer_id);
+    } else {
+      state.dht_servers.remove(&peer_id);
+    }
     let obs_circuit_count = info
       .observed_addr
       .iter()
@@ -315,7 +322,7 @@ fn handle_identify(
         .filter(|p| matches!(p, libp2p::multiaddr::Protocol::P2pCircuit))
         .count();
       if circuit_count <= 1 && !is_bootstrap_direct_ip(&addr, &state.bootstrap_addrs) {
-        state.known_addresses.entry(peer_id).or_default().insert(addr.clone());
+        state.remember_address(peer_id, addr.clone());
         swarm.behaviour_mut().kademlia.add_address(&peer_id, addr);
       }
     }
@@ -417,11 +424,7 @@ fn handle_new_external_addr_of_peer(
     .count();
   if circuit_count <= 1 && !is_bootstrap_direct_ip(&address, &state.bootstrap_addrs) {
     crate::node_log!(callbacks, 5, "NewExternalAddrOfPeer for {}: {}", peer_id, address);
-    state
-      .known_addresses
-      .entry(peer_id)
-      .or_default()
-      .insert(address.clone());
+    state.remember_address(peer_id, address.clone());
     swarm.behaviour_mut().kademlia.add_address(&peer_id, address);
     if state.pending_dials.contains_key(&peer_id) {
       state.do_dial(peer_id, swarm, callbacks);
@@ -437,7 +440,7 @@ fn handle_mdns(
 ) {
   if let mdns::Event::Discovered(list) = event {
     for (peer_id, addr) in list {
-      state.known_addresses.entry(peer_id).or_default().insert(addr.clone());
+      state.remember_address(peer_id, addr.clone());
       swarm.behaviour_mut().kademlia.add_address(&peer_id, addr);
       if state.pending_dials.contains_key(&peer_id) {
         state.do_dial(peer_id, swarm, callbacks);
@@ -629,7 +632,7 @@ fn handle_kademlia(
           .filter(|p| matches!(p, libp2p::multiaddr::Protocol::P2pCircuit))
           .count();
         if circuit_count <= 1 && !is_bootstrap_direct_ip(addr, &state.bootstrap_addrs) {
-          state.known_addresses.entry(peer).or_default().insert(addr.clone());
+          state.remember_address(peer, addr.clone());
         }
       }
       if state.pending_dials.contains_key(&peer) {
