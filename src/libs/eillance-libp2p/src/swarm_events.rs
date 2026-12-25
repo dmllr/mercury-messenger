@@ -944,8 +944,9 @@ fn handle_ping(event: ping::Event, swarm: &mut Swarm<MercuryBehaviour>, callback
     }
     Err(e) => {
       crate::node_log!(callbacks, 3, "Ping failure for {}: {:?}", event.peer, e);
-      let _ = swarm.disconnect_peer_id(event.peer);
-      force_notify_disconnected(callbacks, &event.peer);
+      // Close only the connection that failed: the peer may still be reachable over another one (e.g. a direct
+      // connection next to a stale relayed one). ConnectionClosed notifies the app once no connection is left.
+      swarm.close_connection(event.connection);
     }
   }
 }

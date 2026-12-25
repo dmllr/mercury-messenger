@@ -28,6 +28,18 @@ mod tests {
   }
 
   #[test]
+  fn test_ping_keeps_nat_mappings_alive() {
+    use crate::behaviour::{PING_INTERVAL, PING_TIMEOUT};
+    use std::time::Duration;
+
+    // Common NAT/firewall idle timeouts start at about 60 seconds; leave room for one delayed ping.
+    assert!(PING_INTERVAL <= Duration::from_secs(30));
+    // Dead connections must be dropped in under two minutes (see PING_TIMEOUT).
+    let detection = PING_INTERVAL * 2 + PING_TIMEOUT + Duration::from_secs(10);
+    assert!(detection < Duration::from_secs(120));
+  }
+
+  #[test]
   fn test_hex_encode_decode() {
     let bytes = vec![0xde, 0xad, 0xbe, 0xef];
     let hex = hex_encode(&bytes);

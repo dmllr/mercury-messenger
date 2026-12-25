@@ -8,6 +8,14 @@ use libp2p::{
 };
 use std::time::Duration;
 
+/// Ping is the only periodic traffic on an otherwise idle connection, so this interval is also what keeps NAT and
+/// firewall mappings alive. Many of them expire idle TCP flows after 60 seconds or so without sending a FIN or RST,
+/// which leaves both ends holding a dead connection. Keep this well below that.
+pub(crate) const PING_INTERVAL: Duration = Duration::from_secs(30);
+/// libp2p reports only the second consecutive ping failure, so detecting a dead connection takes up to about
+/// 2 * PING_INTERVAL + PING_TIMEOUT + 10 seconds (the substream negotiation timeout).
+pub(crate) const PING_TIMEOUT: Duration = Duration::from_secs(30);
+
 #[derive(NetworkBehaviour)]
 pub struct MercuryBehaviour {
   pub relay_client: relay::client::Behaviour,
@@ -81,8 +89,8 @@ pub fn build_behaviour(
   );
   let ping = ping::Behaviour::new(
     ping::Config::new()
-      .with_interval(Duration::from_secs(120))
-      .with_timeout(Duration::from_secs(30)),
+      .with_interval(PING_INTERVAL)
+      .with_timeout(PING_TIMEOUT),
   );
 
   let relay_config = if is_bootstrap {
