@@ -8,6 +8,7 @@ mod isolation;
 #[cfg(test)]
 mod isolation_tests;
 mod node;
+mod store;
 mod swarm_events;
 mod turn_server;
 mod types;

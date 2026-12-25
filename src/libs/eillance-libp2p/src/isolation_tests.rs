@@ -1,6 +1,8 @@
 //! Runs real nodes on the loopback interface through the public API and checks what they log.
 
 use crate::ffi::*;
+use crate::node::Node;
+use crate::types::Command;
 use libp2p::{PeerId, identity};
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::sync::Mutex;
@@ -170,4 +172,29 @@ fn clients_of_an_isolated_node_find_each_other() {
 
   let provider_hex = crate::utils::hex_encode(&crate::utils::peerid_to_pubkey(&provider.peer_id).unwrap());
   seeker.wait_for(&format!("Providers found: {provider_hex}"));
+}
+
+#[test]
+fn isolated_node_is_still_isolated_after_a_crash() {
+  let (sibling_port, custom_port) = (free_port(), free_port());
+  let sibling = TestNode::start(BOOTSTRAP, true, sibling_port);
+  let custom = TestNode::start(BOOTSTRAP, true, custom_port);
+  sibling.add_bootstrap(custom_port);
+  custom.add_bootstrap(sibling_port);
+  custom.wait_for(&format!("Connection established with {}", sibling.peer_id));
+
+  let node = unsafe { &*(custom.ptr as *const Node) };
+  assert!(node.command_tx.as_ref().unwrap().send(Command::Crash).is_ok());
+  custom.wait_for("libp2p event loop crashed");
+  custom.log.lock().unwrap().clear();
+
+  // The restarted node listens again and finds the node it was configured with, but still rejects any other.
+  custom.wait_for("Listen Active");
+  custom.wait_for(&format!("Connection established with {}", sibling.peer_id));
+  let general = TestNode::start(BOOTSTRAP, false, free_port());
+  general.add_bootstrap(custom_port);
+  custom.wait_for(&format!("Isolated mode: disconnecting {}", general.peer_id));
+  std::thread::sleep(Duration::from_secs(1));
+  assert!(!custom.is_connected(&general));
+  assert!(custom.is_connected(&sibling));
 }

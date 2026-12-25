@@ -1,12 +1,14 @@
 #include <chrono>
 #include <csignal>
 #include <filesystem>
+#include <memory>
 #include <fstream>
 #include <thread>
 #include <utility>
 #include <vector>
 
 #include <openssl/rand.h>
+#include <plog/Appenders/RollingFileAppender.h>
 
 #if defined(__unix__) || defined(__APPLE__)
 #include <sys/resource.h>
@@ -48,6 +50,10 @@ constexpr auto ParseLogLevel(std::string_view const level) -> plog::Severity {
   }
   return plog::info;
 }
+
+// Rotating log file: 20 MB per file, 10 files.
+constexpr std::size_t logFileMaxBytes = 20 * 1024 * 1024;
+constexpr int logFileMaxFiles = 10;
 
 constexpr std::uint32_t minPort = 1;
 constexpr std::uint32_t maxPort = 65535;
@@ -103,7 +109,25 @@ auto main(int argc, char* argv[]) -> int {
   plog::init(plog::warning, &appender);
   auto const log_level_str = args.Get("--log-level").value_or("info");
   auto const log_level = ParseLogLevel(log_level_str);
-  plog::init<logInstanceId>(log_level, &appender);
+  auto& logger = plog::init<logInstanceId>(log_level, &appender);
+
+  // Optional on-disk log that survives restarts, so a failure can be read after the fact.
+  std::unique_ptr<plog::RollingFileAppender<plog::TxtFormatter>> file_appender;
+  if (auto const log_file = args.Get("--log-file"); log_file.has_value() && !log_file->empty()) {
+    std::error_code ec;
+    if (auto const dir = std::filesystem::path(*log_file).parent_path(); !dir.empty()) {
+      std::filesystem::create_directories(dir, ec);
+    }
+    if (ec) {
+      LGE << "Cannot create log directory for " << *log_file << ": " << ec.message();
+    } else {
+      file_appender = std::make_unique<plog::RollingFileAppender<plog::TxtFormatter>>(
+          log_file->c_str(), logFileMaxBytes, logFileMaxFiles
+      );
+      logger.addAppender(file_appender.get());
+      LGI << "Writing log to " << *log_file;
+    }
+  }
 
   std::uint16_t port = 10807;
   if (auto const port_str = args.Get("--port"); port_str.has_value()) {

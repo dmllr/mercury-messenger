@@ -59,6 +59,8 @@ pub enum Command {
   SetTurnPortRange(u16, u16),
   StartProviding(Vec<u8>),
   GetProviders(Vec<u8>),
+  #[cfg(test)]
+  Crash,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
