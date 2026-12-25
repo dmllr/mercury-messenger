@@ -75,7 +75,7 @@ fn panic_message(panic: &(dyn std::any::Any + Send)) -> String {
   }
 }
 
-fn build_swarm(
+pub(crate) fn build_swarm(
   local_key: identity::Keypair,
   role: NodeRole,
   isolated: bool,

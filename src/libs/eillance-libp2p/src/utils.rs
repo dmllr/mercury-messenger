@@ -1,6 +1,7 @@
 use crate::types::Callbacks;
 use libp2p::{Multiaddr, PeerId, identity, swarm::NetworkBehaviour};
 use std::ffi::CString;
+use std::net::IpAddr;
 use std::os::raw::{c_char, c_void};
 
 #[macro_export]
@@ -38,6 +39,52 @@ pub fn notify_network_stats(
       );
     }
   }
+}
+
+/// Whether other hosts can possibly reach this address, be it on the internet or in a local network.
+///
+/// Peers report the address they dialed, which is not always real: behind a "fake IP" proxy, for example, they see
+/// one from 198.18.0.0/15.
+pub fn is_routable_ip(ip: &IpAddr) -> bool {
+  match ip {
+    IpAddr::V4(ip) => {
+      let [a, b, ..] = ip.octets();
+      let is_benchmarking = a == 198 && (b & 0xfe) == 18;
+      let is_reserved = a == 0 || a >= 240;
+      !(ip.is_loopback()
+        || ip.is_link_local()
+        || ip.is_multicast()
+        || ip.is_documentation()
+        || is_benchmarking
+        || is_reserved)
+    }
+    IpAddr::V6(ip) => {
+      let [a, b, ..] = ip.segments();
+      let is_link_local = (a & 0xffc0) == 0xfe80;
+      let is_documentation = a == 0x2001 && b == 0xdb8;
+      !(ip.is_unspecified() || ip.is_loopback() || ip.is_multicast() || is_link_local || is_documentation)
+    }
+  }
+}
+
+/// Whether the address is only valid inside of a local or a carrier's network.
+pub fn is_private_ip(ip: &IpAddr) -> bool {
+  match ip {
+    IpAddr::V4(ip) => {
+      let [a, b, ..] = ip.octets();
+      ip.is_private() || (a == 100 && (b & 0xc0) == 64)
+    }
+    IpAddr::V6(ip) => (ip.segments()[0] & 0xfe00) == 0xfc00,
+  }
+}
+
+/// The address of the host itself. For relayed addresses, that is the relay.
+pub fn multiaddr_ip(addr: &Multiaddr) -> Option<IpAddr> {
+  addr.iter().find_map(|p| match p {
+    libp2p::multiaddr::Protocol::Ip4(ip) => Some(IpAddr::V4(ip)),
+    libp2p::multiaddr::Protocol::Ip6(ip) => Some(IpAddr::V6(ip)),
+    _ => None,
+  })
 }
 
 pub fn pubkey_to_peerid(raw: &[u8; 32]) -> Option<PeerId> {

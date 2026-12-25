@@ -1,5 +1,6 @@
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::net::IpAddr;
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 use tokio::net::UdpSocket;
 use turn::relay::RelayAddressGenerator;
@@ -78,7 +79,7 @@ impl turn::auth::AuthHandler for MercuryAuthHandler {
 }
 
 struct MercuryRelayAddressGenerator {
-  relay_address: std::net::IpAddr,
+  relay_address: Arc<RwLock<IpAddr>>,
   min_port: u16,
   max_port: u16,
   callbacks: crate::types::Callbacks,
@@ -96,6 +97,7 @@ impl RelayAddressGenerator for MercuryRelayAddressGenerator {
     requested_port: u16,
   ) -> Result<(Arc<dyn webrtc_util::Conn + Send + Sync>, std::net::SocketAddr), turn::Error> {
     let bind_ip = if use_ipv4 { "0.0.0.0" } else { "::" };
+    let relay_address = *self.relay_address.read().unwrap();
 
     crate::node_log!(
       &self.callbacks,
@@ -109,7 +111,7 @@ impl RelayAddressGenerator for MercuryRelayAddressGenerator {
       let bind_addr = format!("{}:{}", bind_ip, requested_port);
       if let Ok(socket) = UdpSocket::bind(&bind_addr).await {
         if let Ok(local_addr) = socket.local_addr() {
-          let relay_addr = std::net::SocketAddr::new(self.relay_address, local_addr.port());
+          let relay_addr = std::net::SocketAddr::new(relay_address, local_addr.port());
           crate::node_log!(
             &self.callbacks,
             4,
@@ -128,7 +130,7 @@ impl RelayAddressGenerator for MercuryRelayAddressGenerator {
       let bind_addr = format!("{}:{}", bind_ip, port);
       if let Ok(socket) = UdpSocket::bind(&bind_addr).await {
         if let Ok(local_addr) = socket.local_addr() {
-          let relay_addr = std::net::SocketAddr::new(self.relay_address, local_addr.port());
+          let relay_addr = std::net::SocketAddr::new(relay_address, local_addr.port());
           crate::node_log!(
             &self.callbacks,
             4,
@@ -152,10 +154,18 @@ impl RelayAddressGenerator for MercuryRelayAddressGenerator {
 
 pub struct TurnServerHandle {
   pub close_tx: tokio::sync::oneshot::Sender<()>,
+  relay_address: Arc<RwLock<IpAddr>>,
+}
+
+impl TurnServerHandle {
+  /// Changes the address given to new allocations, without a restart that would interrupt the running ones.
+  pub fn set_relay_address(&self, ip: IpAddr) {
+    *self.relay_address.write().unwrap() = ip;
+  }
 }
 
 pub async fn start_turn_server(
-  public_ip: String,
+  public_ip: IpAddr,
   custom_port: Option<u16>,
   custom_range: Option<(u16, u16)>,
   fallback_port: u16,
@@ -165,7 +175,7 @@ pub async fn start_turn_server(
     return Err("Cannot specify both exact port and port range for TURN server".to_string());
   }
 
-  let is_ipv6 = public_ip.contains(':');
+  let is_ipv6 = public_ip.is_ipv6();
   let bind_ip = if is_ipv6 { "::" } else { "0.0.0.0" };
 
   let udp_socket = if let Some(port) = custom_port {
@@ -248,13 +258,7 @@ pub async fn start_turn_server(
   );
   let conn = Arc::new(udp_socket);
 
-  let parsed_public_ip = public_ip.parse().unwrap_or_else(|_| {
-    if is_ipv6 {
-      std::net::IpAddr::V6(std::net::Ipv6Addr::new(0, 0, 0, 0, 0, 0, 0, 0))
-    } else {
-      std::net::IpAddr::V4(std::net::Ipv4Addr::new(0, 0, 0, 0))
-    }
-  });
+  let relay_address = Arc::new(RwLock::new(public_ip));
 
   let callbacks_for_gen = auth.callbacks.clone();
   let (relay_min_port, relay_max_port) = match custom_range {
@@ -266,7 +270,7 @@ pub async fn start_turn_server(
     conn_configs: vec![ConnConfig {
       conn: conn as std::sync::Arc<dyn webrtc_util::Conn + std::marker::Send + std::marker::Sync>,
       relay_addr_generator: Box::new(MercuryRelayAddressGenerator {
-        relay_address: parsed_public_ip,
+        relay_address: relay_address.clone(),
         min_port: relay_min_port,
         max_port: relay_max_port,
         callbacks: callbacks_for_gen,
@@ -282,7 +286,7 @@ pub async fn start_turn_server(
     &auth.callbacks,
     3,
     "[TURN] Starting server with realm: mercury, public IP: {}",
-    parsed_public_ip
+    public_ip
   );
 
   let server = Server::new(config).await.map_err(|e| {
@@ -297,5 +301,11 @@ pub async fn start_turn_server(
     let _ = server.close().await;
   });
 
-  Ok((port, TurnServerHandle { close_tx }))
+  Ok((
+    port,
+    TurnServerHandle {
+      close_tx,
+      relay_address,
+    },
+  ))
 }

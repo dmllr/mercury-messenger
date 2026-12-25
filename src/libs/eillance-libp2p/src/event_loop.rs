@@ -1,9 +1,10 @@
 use crate::behaviour::MercuryBehaviour;
 use crate::types::{Callbacks, Command, NodeRole};
-use crate::utils::resolve_multiaddr;
+use crate::utils::{is_private_ip, is_routable_ip, resolve_multiaddr};
 use futures::StreamExt;
 use libp2p::{Multiaddr, PeerId, Swarm};
 use std::collections::{HashMap, HashSet};
+use std::net::IpAddr;
 use std::time::Duration;
 use tokio::sync::mpsc;
 
@@ -49,10 +50,14 @@ pub struct EventLoopState {
   pub configured_turn_port: Option<u16>,
   pub configured_turn_port_range: Option<(u16, u16)>,
   pub turn_port: Option<u16>,
-  pub public_ip: Option<String>,
+  /// Address of the embedded TURN server, see `update_public_ip`.
+  pub public_ip: Option<IpAddr>,
+  /// Whether AutoNAT confirmed `public_ip`, as opposed to a single peer having reported it.
+  pub public_ip_confirmed: bool,
   pub public_port: Option<u16>,
   pub is_turn_eligible: bool,
   pub is_public: bool,
+  pub turn_server_starting: bool,
   pub turn_server_handle: Option<crate::turn_server::TurnServerHandle>,
   pub tick_counter: u64,
   pub has_bootstrapped: bool,
@@ -84,9 +89,11 @@ impl EventLoopState {
       configured_turn_port_range: turn_port_range,
       turn_port: None,
       public_ip: None,
+      public_ip_confirmed: false,
       public_port: None,
       is_turn_eligible: matches!(role, NodeRole::BootstrapNode),
       is_public: false,
+      turn_server_starting: false,
       turn_server_handle: None,
       tick_counter: 0,
       has_bootstrapped: false,
@@ -136,6 +143,34 @@ impl EventLoopState {
       fmt_opt(rss_mb),
       fmt_opt(open_fds)
     );
+  }
+
+  /// Takes over the address that clients are told to use for relayed calls, if it is better than the current one.
+  ///
+  /// Peers only report the address they see, and may be wrong. So their reports count until AutoNAT, which had other
+  /// peers dial us back, confirms an address. Until then, a public address is preferred to a private one.
+  /// Returns whether the address changed.
+  pub fn update_public_ip(&mut self, ip: IpAddr, confirmed: bool, callbacks: &Callbacks) -> bool {
+    if !is_routable_ip(&ip) {
+      crate::node_log!(callbacks, 5, "Ignoring unroutable public IP {}", ip);
+      return false;
+    }
+    if let Some(current) = self.public_ip {
+      let is_better = confirmed || (!self.public_ip_confirmed && is_private_ip(&current) && !is_private_ip(&ip));
+      // The TURN server is bound to one address family.
+      let has_server = self.turn_port.is_some() || self.turn_server_starting;
+      if !is_better || (has_server && current.is_ipv6() != ip.is_ipv6()) {
+        return false;
+      }
+    }
+    let is_changed = self.public_ip != Some(ip);
+    if let (Some(handle), true) = (&self.turn_server_handle, is_changed) {
+      handle.set_relay_address(ip);
+      crate::node_log!(callbacks, 3, "TURN server now uses public IP {}", ip);
+    }
+    self.public_ip = Some(ip);
+    self.public_ip_confirmed = confirmed;
+    is_changed
   }
 
   pub fn remember_address(&mut self, peer: PeerId, addr: Multiaddr) {
@@ -478,8 +513,9 @@ pub(crate) fn try_start_turn_server(
   tx: &mpsc::UnboundedSender<Command>,
   callbacks: &Callbacks,
 ) {
-  if state.is_turn_eligible && state.is_public && state.turn_port.is_none() {
-    if let Some(public_ip) = state.public_ip.clone() {
+  if state.is_turn_eligible && state.is_public && state.turn_port.is_none() && !state.turn_server_starting {
+    if let Some(public_ip) = state.public_ip {
+      state.turn_server_starting = true;
       let turn_auth = state.turn_auth.clone();
       let tx_clone = tx.clone();
       let callbacks_clone = callbacks.clone();
@@ -488,24 +524,15 @@ pub(crate) fn try_start_turn_server(
       let fallback_port = state.public_port.unwrap_or(0);
 
       tokio::spawn(async move {
-        match crate::turn_server::start_turn_server(
-          public_ip.clone(),
-          custom_port,
-          custom_range,
-          fallback_port,
-          turn_auth,
-        )
-        .await
+        match crate::turn_server::start_turn_server(public_ip, custom_port, custom_range, fallback_port, turn_auth)
+          .await
         {
           Ok((port, handle)) => {
-            let _ = tx_clone.send(Command::TurnServerStarted {
-              port,
-              public_ip,
-              handle,
-            });
+            let _ = tx_clone.send(Command::TurnServerStarted { port, handle });
           }
           Err(e) => {
             crate::node_log!(&callbacks_clone, 2, "Failed to start embedded TURN server: {}", e);
+            let _ = tx_clone.send(Command::TurnServerFailed);
           }
         }
       });
@@ -513,7 +540,7 @@ pub(crate) fn try_start_turn_server(
   }
 }
 
-fn handle_command(
+pub(crate) fn handle_command(
   cmd: Command,
   state: &mut EventLoopState,
   swarm: &mut Swarm<MercuryBehaviour>,
@@ -627,6 +654,7 @@ fn handle_command(
       state.explicit_bootstrap_urls.clear();
       state.known_addresses.clear();
       state.public_ip = None;
+      state.public_ip_confirmed = false;
       state.public_port = None;
       state.is_public = false;
       state.has_bootstrapped = false;
@@ -642,13 +670,19 @@ fn handle_command(
         .kademlia
         .stop_providing(&libp2p::kad::RecordKey::new(&"mercury/turn_relays"));
     }
-    Command::TurnServerStarted {
-      port,
-      public_ip,
-      handle,
-    } => {
+    Command::TurnServerFailed => state.turn_server_starting = false,
+    Command::TurnServerStarted { port, handle } => {
+      state.turn_server_starting = false;
+      // The address may have changed while the server was starting, or the server may not be wanted anymore.
+      let public_ip = match state.public_ip {
+        Some(ip) if state.is_turn_eligible && state.is_public => ip,
+        _ => {
+          let _ = handle.close_tx.send(());
+          return;
+        }
+      };
+      handle.set_relay_address(public_ip);
       state.turn_port = Some(port);
-      state.public_ip = Some(public_ip.clone());
       state.turn_server_handle = Some(handle);
 
       crate::node_log!(callbacks, 3, "Node starts a TURN server on {}:{}", public_ip, port);

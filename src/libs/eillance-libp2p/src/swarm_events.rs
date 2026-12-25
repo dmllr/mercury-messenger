@@ -1,7 +1,9 @@
 use crate::behaviour::{MercuryBehaviour, MercuryBehaviourEvent};
 use crate::event_loop::{EventLoopState, is_bootstrap_direct_ip, try_start_turn_server};
 use crate::types::{Callbacks, Command, NodeRole};
-use crate::utils::{force_notify_disconnected, hex_encode, notify_connected, notify_disconnected, peerid_to_pubkey};
+use crate::utils::{
+  force_notify_disconnected, hex_encode, multiaddr_ip, notify_connected, notify_disconnected, peerid_to_pubkey,
+};
 use libp2p::{
   Multiaddr, PeerId, Swarm, autonat, identify, kad, kad::store::RecordStore, mdns, ping, request_response,
   swarm::SwarmEvent,
@@ -372,30 +374,27 @@ fn check_and_update_public_ip(
     .iter()
     .filter(|p| matches!(p, libp2p::multiaddr::Protocol::P2pCircuit))
     .count();
-  if circuit_count > 1 || is_bootstrap_direct_ip(&address, &state.bootstrap_addrs) {
+  // A client must not take its bootstrap node's address for its own. For a bootstrap node in that list, it is its own.
+  let is_bootstrap = matches!(role, NodeRole::BootstrapNode);
+  if circuit_count > 0 || (!is_bootstrap && is_bootstrap_direct_ip(&address, &state.bootstrap_addrs)) {
     return;
   }
-  if circuit_count == 0 && state.public_ip.is_none() {
-    let mut public_ip = String::new();
-    for protocol in address.iter() {
-      match protocol {
-        libp2p::multiaddr::Protocol::Ip4(ip) => public_ip = ip.to_string(),
-        libp2p::multiaddr::Protocol::Ip6(ip) => public_ip = ip.to_string(),
-        libp2p::multiaddr::Protocol::Tcp(p) | libp2p::multiaddr::Protocol::Udp(p) => {
-          if state.public_port.is_none() && p != 0 {
-            state.public_port = Some(p);
-          }
-        }
-        _ => {}
-      }
+  remember_public_port(&address, state);
+  if let Some(ip) = multiaddr_ip(&address) {
+    // Only a new address counts: AutoNAT may have found out that the current one is not reachable.
+    if state.update_public_ip(ip, false, callbacks) && is_bootstrap {
+      state.is_public = true;
+      try_start_turn_server(state, tx, callbacks);
     }
-    if !public_ip.is_empty() {
-      state.public_ip = Some(public_ip);
-      if matches!(role, NodeRole::BootstrapNode) {
-        state.is_public = true;
-        try_start_turn_server(state, tx, callbacks);
-      }
-    }
+  }
+}
+
+fn remember_public_port(address: &Multiaddr, state: &mut EventLoopState) {
+  if state.public_port.is_none() {
+    state.public_port = address.iter().find_map(|p| match p {
+      libp2p::multiaddr::Protocol::Tcp(p) | libp2p::multiaddr::Protocol::Udp(p) if p != 0 => Some(p),
+      _ => None,
+    });
   }
 }
 
@@ -816,37 +815,24 @@ fn handle_autonat(
   swarm: &mut Swarm<MercuryBehaviour>,
   tx: &mpsc::UnboundedSender<Command>,
   callbacks: &Callbacks,
-  _role: NodeRole,
+  role: NodeRole,
 ) {
   match event {
     autonat::Event::StatusChanged { old, new } => {
       crate::node_log!(callbacks, 3, "AutoNAT status changed: {:?} -> {:?}", old, new);
       if let autonat::NatStatus::Public(addr) = new {
-        if is_bootstrap_direct_ip(&addr, &state.bootstrap_addrs) {
+        if !matches!(role, NodeRole::BootstrapNode) && is_bootstrap_direct_ip(&addr, &state.bootstrap_addrs) {
           return;
         }
         state.is_public = true;
-        if state.turn_port.is_none() {
-          let mut public_ip = String::new();
-          for protocol in addr.iter() {
-            match protocol {
-              libp2p::multiaddr::Protocol::Ip4(ip) => public_ip = ip.to_string(),
-              libp2p::multiaddr::Protocol::Ip6(ip) => public_ip = ip.to_string(),
-              libp2p::multiaddr::Protocol::Tcp(p) | libp2p::multiaddr::Protocol::Udp(p) => {
-                if state.public_port.is_none() && p != 0 {
-                  state.public_port = Some(p);
-                }
-              }
-              _ => {}
-            }
-          }
-          if !public_ip.is_empty() {
-            state.public_ip = Some(public_ip);
-          }
-          try_start_turn_server(state, tx, callbacks);
+        remember_public_port(&addr, state);
+        if let Some(ip) = multiaddr_ip(&addr) {
+          state.update_public_ip(ip, true, callbacks);
         }
+        try_start_turn_server(state, tx, callbacks);
       } else {
         state.is_public = false;
+        state.public_ip_confirmed = false;
         if let Some(handle) = state.turn_server_handle.take() {
           let _ = handle.close_tx.send(());
           crate::node_log!(callbacks, 3, "Node switches off a TURN server");
@@ -903,7 +889,7 @@ fn handle_turn_auth(
           username,
           credential,
           port: state.turn_port.unwrap_or(0),
-          public_ip: state.public_ip.clone().unwrap_or_default(),
+          public_ip: state.public_ip.map(|ip| ip.to_string()).unwrap_or_default(),
         };
 
         crate::node_log!(
@@ -997,3 +983,7 @@ fn handle_ping(event: ping::Event, swarm: &mut Swarm<MercuryBehaviour>, callback
     }
   }
 }
+
+#[cfg(test)]
+#[path = "relay_address_tests.rs"]
+mod relay_address_tests;

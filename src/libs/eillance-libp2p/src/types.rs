@@ -49,9 +49,9 @@ pub enum Command {
   Stop,
   TurnServerStarted {
     port: u16,
-    public_ip: String,
     handle: crate::turn_server::TurnServerHandle,
   },
+  TurnServerFailed,
   DiscoverTurnRelays,
   AuthTurnRelay(PeerId),
   SetTurnEligibility(bool),
