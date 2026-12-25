@@ -62,6 +62,8 @@ class TestFramework:
         self.image_tag,
         command=[executable, "--gen-identity"],
         volumes=volumes,
+        # docker-py returns no output if the daemon's default log driver is not json-file or journald
+        log_config=docker.types.LogConfig(type=docker.types.LogConfig.types.JSON),
         remove=True
       ).decode("utf-8")
     except Exception as e:

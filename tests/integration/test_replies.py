@@ -29,3 +29,4 @@ def test_replies(test_environment):
 
     scenario.expect_logs("app-a", ["[mock] Message from " + id_b + " received: Replying to Hello B", "[mock] Message is a reply to:"])
 
+    test_environment.execute_scenario(scenario, timeout_seconds=80, stop_on_first_exit=False)
