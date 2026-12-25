@@ -1,4 +1,3 @@
-add_subdirectory("${REPO_ROOT}/src/libs/eillance-capture" "${CMAKE_CURRENT_BINARY_DIR}/eillance-capture")
 add_subdirectory("${REPO_ROOT}/src/libs/eillance-rtc" "${CMAKE_CURRENT_BINARY_DIR}/eillance-rtc")
 
 set(CMAKE_USE_WIN32_THREADS_INIT ON)
@@ -31,7 +30,6 @@ add_executable(h-e-tests
   test-args-parser.cpp
   test-attachment-paths.cpp
   test-attachments.cpp
-  test-audio-encoder.cpp
   test-backup-manager.cpp
   test-bit-reader.cpp
   test-bot-api.cpp
@@ -86,7 +84,6 @@ target_link_libraries(h-e-tests
   GTest::gtest_main
   eillance-core
   eillance-crypto
-  eillance-capture
   eillance-rtc
   eillance-bot-api
 )

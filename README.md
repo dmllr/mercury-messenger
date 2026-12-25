@@ -44,7 +44,6 @@ The core business logic is encapsulated within a set of C++ libraries collective
 | `eillance-crypto` | `libs/eillance-crypto` | A dedicated cryptography layer wrapping BoringSSL for identity generation and end-to-end encrypted session establishment. |
 | `eillance-libp2p` | `libs/eillance-libp2p` | Transport and network abstraction implementing `libp2p` for decentralized node discovery, routing, and signaling. |
 | `eillance-rtc` | `libs/eillance-rtc` | Cross-platform WebRTC/DataChannel transport abstraction based on `libdatachannel`. |
-| `eillance-capture` | `libs/eillance-capture` | Cross-platform audio and video capture pipelines, hardware abstraction, and media encoding. |
 | `eillance-bot-api` | `libs/eillance-bot-api` | High-level C++ API and SDK for developing headless Mercury bots and integrations. |
 | `eillance-storage-sqlite` | `libs/eillance-storage-sqlite` | Persistent storage implementation utilizing SQLite, handling database operations and schema migrations. |
 | `eillance-logging` | `libs/eillance-logging` | Lightweight logging abstraction. |
@@ -65,9 +64,6 @@ The core business logic is encapsulated within a set of C++ libraries collective
     *   **Google WebRTC (`org.webrtc`)**: Used for the Android application via NDK / JNI.
 *   **Database:** SQLite via `eillance-storage-sqlite`
 *   **Cryptography:** BoringSSL, abstracted by `eillance-crypto`
-*   **Media Capture & Encoding (`eillance-capture`):** (non-Android)
-    *   **Video:** OpenCV / platform capture APIs & FFmpeg encoding
-    *   **Audio:** miniaudio & Opus encoding
 *   **Android Presentation:**
     *   **UI:** Jetpack Compose & Material 3
     *   **System Integration:** Android Telecom framework (CallStyle notifications, native in-call system screens)

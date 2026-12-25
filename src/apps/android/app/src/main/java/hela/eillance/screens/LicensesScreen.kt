@@ -109,7 +109,6 @@ private val bsd3Text = """
 private val licenses = listOf(
   LicenseItem("AndroidX & Jetpack Compose", "Apache 2.0", apache2Text),
   LicenseItem("Google WebRTC", "BSD 3-Clause", bsd3Text),
-  LicenseItem("OpenCV", "Apache 2.0", apache2Text),
   LicenseItem(
     "Rust libp2p Ecosystem",
     "MIT / Apache 2.0",
@@ -121,7 +120,6 @@ private val licenses = listOf(
   LicenseItem("OkHttp", "Apache 2.0", apache2Text),
   LicenseItem("ZXing Core", "Apache 2.0", apache2Text),
   LicenseItem("nlohmann/json", "MIT", mitText),
-  LicenseItem("miniaudio", "MIT", mitText),
   LicenseItem("libsrtp", "BSD 3-Clause", bsd3Text),
   LicenseItem("libusrsctp", "BSD 2-Clause", bsd3Text)
 ).sortedBy { it.name }
