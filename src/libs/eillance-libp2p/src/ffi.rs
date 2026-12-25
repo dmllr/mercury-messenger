@@ -66,6 +66,7 @@ pub extern "C" fn eillance_libp2p_node_new(secret_key: *const u8, role_val: i32)
         command_tx: None,
         keypair,
         role: NodeRole::from(role_val),
+        isolated: false,
         callbacks: Callbacks::default(),
         turn_port: None,
         turn_port_range: None,
@@ -268,6 +269,24 @@ pub extern "C" fn eillance_libp2p_node_set_turn_port_range(ptr: *mut c_void, min
 }
 
 #[no_mangle]
+pub extern "C" fn eillance_libp2p_node_set_isolated(ptr: *mut c_void, isolated: bool) {
+  run_ffi(
+    AssertUnwindSafe(|| {
+      if ptr.is_null() {
+        return;
+      }
+      let node = unsafe { &mut *(ptr as *mut Node) };
+      if node.command_tx.is_some() {
+        eprintln!("Error: Isolated mode must be set before the node is started");
+        return;
+      }
+      node.isolated = isolated;
+    }),
+    (),
+  );
+}
+
+#[no_mangle]
 pub extern "C" fn eillance_libp2p_node_start(ptr: *mut c_void) {
   run_ffi(
     AssertUnwindSafe(|| {
@@ -286,6 +305,7 @@ pub extern "C" fn eillance_libp2p_node_start(ptr: *mut c_void) {
       let local_key = node.keypair.clone();
       let callbacks = node.callbacks.clone();
       let role = node.role;
+      let isolated = node.isolated;
       let initial_turn_port = node.turn_port;
       let initial_turn_port_range = node.turn_port_range;
 
@@ -304,7 +324,7 @@ pub extern "C" fn eillance_libp2p_node_start(ptr: *mut c_void) {
           .with_tcp(tcp_cfg, noise::Config::new, build_yamux)
         {
           Ok(b) => match b.with_relay_client(noise::Config::new, build_yamux) {
-            Ok(b) => match b.with_behaviour(|key, relay_client| build_behaviour(key, relay_client, role)) {
+            Ok(b) => match b.with_behaviour(|key, relay_client| build_behaviour(key, relay_client, role, isolated)) {
               Ok(b) => b
                 .with_swarm_config(|c| c.with_idle_connection_timeout(std::time::Duration::from_secs(3600)))
                 .build(),

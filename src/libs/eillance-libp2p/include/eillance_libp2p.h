@@ -48,6 +48,8 @@ typedef void (*eillance_libp2p_on_providers_discovered_cb)(
 );
 
 auto eillance_libp2p_node_new(uint8_t const* secret_key_32_bytes, eillance_libp2p_node_role role) -> void*;
+// Must be called before eillance_libp2p_node_start.
+void eillance_libp2p_node_set_isolated(void* node, bool isolated);
 void eillance_libp2p_node_start(void* node);
 void eillance_libp2p_node_stop(void* node);
 void eillance_libp2p_node_free(void* node);

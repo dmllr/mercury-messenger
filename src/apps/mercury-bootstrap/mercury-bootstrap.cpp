@@ -144,6 +144,18 @@ auto main(int argc, char* argv[]) -> int {
     turn_port_range = std::make_pair(min_p, max_p);
   }
 
+  // --isolated or --isolated=true; --isolated=false turns it off.
+  auto const isolated_value = args.Get("--isolated").value_or("");
+  bool const isolated =
+      args.Has("--isolated") && isolated_value != "false" && isolated_value != "0" && isolated_value != "no";
+
+  auto const custom_peers = args.Get("--bootstrap-nodes").value_or("");
+  if (args.Has("--bootstrap-nodes") && eillance::transport::ParseUrls(custom_peers).empty()) {
+    LGE << "Invalid --bootstrap-nodes: " << custom_peers
+        << " (expected a comma-separated list like /dns4/node101.example.com/tcp/10807)";
+    return 1;
+  }
+
   LGD << "Starting bootstrap node on 0.0.0.0:" << port;
 
   std::vector<std::byte> secret_key(32);
@@ -188,6 +200,7 @@ auto main(int argc, char* argv[]) -> int {
     node.SetTurnPortRange(turn_port_range->first, turn_port_range->second);
   }
   node.SetTurnEligibility(true);
+  node.SetIsolated(isolated);
   node.Start();
 
   // Listen on the specified port.
@@ -195,8 +208,10 @@ auto main(int argc, char* argv[]) -> int {
   std::string const listen_addr = "/ip4/0.0.0.0/tcp/" + std::to_string(port);
   node.Listen(listen_addr);
 
-  for (auto const default_urls = eillance::transport::ParseUrls(eillance::transport::GetDefaultBootstrapNodeUrls());
-       auto const& url : default_urls) {
+  if (isolated) {
+    LGI << "Isolated mode: default bootstrap nodes are ignored, foreign bootstrap nodes are rejected";
+  }
+  for (auto const& url : eillance::transport::GetPeerBootstrapNodeUrls(custom_peers, isolated)) {
     LGD << "Adding peer bootstrap node: " << url;
     node.AddBootstrapNode(url);
   }

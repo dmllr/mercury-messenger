@@ -413,6 +413,7 @@ fn handle_command(
           }
         }
         if let Some(peer_id) = p2p_peer_id {
+          swarm.behaviour_mut().isolation.trust(peer_id);
           state.explicit_bootstrap_peers.insert(peer_id);
           state.known_addresses.entry(peer_id).or_default().insert(addr.clone());
           swarm.behaviour_mut().kademlia.add_address(&peer_id, addr.clone());

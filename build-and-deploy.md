@@ -48,6 +48,24 @@ Builds the project and, if successful, automatically deploys it.
 docker run --rm -v ${PWD}:/workspace -v ${HOME}/.ssh:/workspace/.ssh -w /workspace mercury-devenv /workspace/tools/deploy-bootstrap/build-deploy-bootstrap --kill-process
 ```
 
+### Run an isolated network
+
+By default a custom bootstrap node joins the general Mercury network through the default nodes. To keep it separate, start it in isolated mode:
+
+```shell
+mercury-bootstrap --port=10807 --isolated
+```
+
+| Option | Docker variable | Description |
+|---|---|---|
+| `--isolated` | `MERCURY_ISOLATED=true` | Never contact the default nodes, and reject every bootstrap node that is not listed in `--bootstrap-nodes`. |
+| `--bootstrap-nodes=<urls>` | `MERCURY_BOOTSTRAP_NODES=<urls>` | Comma-separated bootstrap nodes to connect to. Without `--isolated` they are added to the default ones. |
+
+*   **Several nodes:** run each of them with `--isolated`, and list all the others in its `--bootstrap-nodes`. A node that is missing from another one's list is rejected by it.
+*   **Apps:** in the connection settings, enter your nodes and turn off adding them to the default ones. Otherwise the app itself stays connected to both networks.
+*   **Converting a node that was already in use:** delete its identity file (`/data/bootstrap_identity.key` in Docker) once, so that it gets a new peer ID. The general network remembers the old one for up to a day.
+*   **Not access control:** anyone who knows the address of the node can still connect to it with an app. Use a firewall to restrict that.
+
 **Launch legacy Mercury Server**
 
 ```shell

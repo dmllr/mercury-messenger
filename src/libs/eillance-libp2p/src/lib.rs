@@ -4,6 +4,9 @@ mod utils;
 mod behaviour;
 mod event_loop;
 mod ffi;
+mod isolation;
+#[cfg(test)]
+mod isolation_tests;
 mod node;
 mod swarm_events;
 mod turn_server;

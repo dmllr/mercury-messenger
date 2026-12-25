@@ -1,5 +1,7 @@
 #include "eillance/transport/network_config.hpp"
 
+#include <algorithm>
+
 #include "eillance/transport/network_parser.hpp"
 
 namespace eillance::transport {
@@ -36,6 +38,18 @@ auto ParseUrls(std::string_view const input) -> std::vector<std::string> {
   }
 
   return urls;
+}
+
+auto GetPeerBootstrapNodeUrls(std::string_view const custom_urls, bool const isolated) -> std::vector<std::string> {
+  auto const default_urls = ParseUrls(GetDefaultBootstrapNodeUrls());
+  auto result = isolated ? std::vector<std::string>{} : default_urls;
+  for (auto& url : ParseUrls(custom_urls)) {
+    if (std::ranges::find(default_urls, url) == default_urls.end() &&
+        std::ranges::find(result, url) == result.end()) {
+      result.push_back(std::move(url));
+    }
+  }
+  return result;
 }
 
 auto ParseTurnServers(std::string_view const input) -> std::vector<ParsedTurnServer> {

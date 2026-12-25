@@ -116,6 +116,13 @@ class Libp2pNode final {
     return *this;
   }
 
+  /// Isolates a bootstrap node from every bootstrap node that was not added with AddBootstrapNode, and from the
+  /// networks behind them. Must be called before Start.
+  void SetIsolated(bool isolated) const {
+    INVARIANT_NOT_NULL(node_);
+    eillance_libp2p_node_set_isolated(node_, isolated);
+  }
+
   void Start() const {
     INVARIANT_NOT_NULL(node_);
     eillance_libp2p_node_start(node_);

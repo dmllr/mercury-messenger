@@ -1,3 +1,4 @@
+use crate::isolation;
 use crate::types::{NodeRole, TurnAuthRequest, TurnAuthResponse};
 use libp2p::{
   PeerId, StreamProtocol, autonat, dcutr, identify,
@@ -16,8 +17,12 @@ pub(crate) const PING_INTERVAL: Duration = Duration::from_secs(30);
 /// 2 * PING_INTERVAL + PING_TIMEOUT + 10 seconds (the substream negotiation timeout).
 pub(crate) const PING_TIMEOUT: Duration = Duration::from_secs(30);
 
+pub(crate) const KAD_PROTOCOL: StreamProtocol = StreamProtocol::new("/mercury/kad/1.0.0");
+
 #[derive(NetworkBehaviour)]
 pub struct MercuryBehaviour {
+  // Must stay first, so that it can deny a connection before the other behaviours see it.
+  pub isolation: isolation::Behaviour,
   pub relay_client: relay::client::Behaviour,
   pub relay_server: relay::Behaviour,
   pub dcutr: dcutr::Behaviour,
@@ -35,6 +40,7 @@ pub fn build_behaviour(
   key: &libp2p::identity::Keypair,
   relay_client: relay::client::Behaviour,
   role: NodeRole,
+  isolated: bool,
 ) -> MercuryBehaviour {
   let peer_id = PeerId::from(key.public());
   let mut kad_config = KademliaConfig::default();
@@ -48,7 +54,11 @@ pub fn build_behaviour(
   }
 
   kad_config.set_replication_factor(std::num::NonZeroUsize::new(4).unwrap());
-  kad_config.set_protocol_names(vec![StreamProtocol::new("/mercury/kad/1.0.0")]);
+  kad_config.set_protocol_names(vec![KAD_PROTOCOL]);
+  if isolated {
+    // Provider records are stored by handle_kademlia, without the addresses that lead to other networks.
+    kad_config.set_record_filtering(kad::StoreInserts::FilterBoth);
+  }
 
   let mut kademlia = Kademlia::with_config(peer_id, MemoryStore::new(peer_id), kad_config);
 
@@ -119,6 +129,7 @@ pub fn build_behaviour(
   let dcutr = dcutr::Behaviour::new(peer_id);
 
   MercuryBehaviour {
+    isolation: isolation::Behaviour::new(peer_id, isolated),
     relay_client,
     relay_server,
     dcutr,

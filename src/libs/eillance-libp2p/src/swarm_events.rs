@@ -2,7 +2,10 @@ use crate::behaviour::{MercuryBehaviour, MercuryBehaviourEvent};
 use crate::event_loop::{EventLoopState, is_bootstrap_direct_ip, try_start_turn_server};
 use crate::types::{Callbacks, Command, NodeRole};
 use crate::utils::{force_notify_disconnected, hex_encode, notify_connected, notify_disconnected, peerid_to_pubkey};
-use libp2p::{Multiaddr, PeerId, Swarm, autonat, identify, kad, mdns, ping, request_response, swarm::SwarmEvent};
+use libp2p::{
+  Multiaddr, PeerId, Swarm, autonat, identify, kad, kad::store::RecordStore, mdns, ping, request_response,
+  swarm::SwarmEvent,
+};
 use std::ffi::CString;
 use std::os::raw::{c_char, c_void};
 use tokio::sync::mpsc;
@@ -211,7 +214,9 @@ fn handle_connection_established(
     .filter(|p| matches!(p, libp2p::multiaddr::Protocol::P2pCircuit))
     .count();
   let is_circuit = circuit_count > 0;
-  if circuit_count <= 1 {
+  // An isolated node learns the addresses of inbound peers in handle_identify, once they prove not to be foreign.
+  let is_unidentified = endpoint.is_listener() && swarm.behaviour().isolation.is_enabled();
+  if circuit_count <= 1 && !is_unidentified {
     state
       .known_addresses
       .entry(peer_id)
@@ -301,6 +306,19 @@ fn handle_identify(
       peer_id,
       info.listen_addrs
     );
+    if swarm.behaviour().isolation.is_foreign_server(&peer_id, &info.protocols) {
+      crate::node_log!(
+        callbacks,
+        3,
+        "Isolated mode: disconnecting {}, a bootstrap node this node is not configured with",
+        peer_id
+      );
+      swarm.behaviour_mut().isolation.reject(peer_id);
+      swarm.behaviour_mut().kademlia.remove_peer(&peer_id);
+      state.known_addresses.remove(&peer_id);
+      let _ = swarm.disconnect_peer_id(peer_id);
+      return;
+    }
     let obs_circuit_count = info
       .observed_addr
       .iter()
@@ -314,7 +332,10 @@ fn handle_identify(
         .iter()
         .filter(|p| matches!(p, libp2p::multiaddr::Protocol::P2pCircuit))
         .count();
-      if circuit_count <= 1 && !is_bootstrap_direct_ip(&addr, &state.bootstrap_addrs) {
+      if circuit_count <= 1
+        && !is_bootstrap_direct_ip(&addr, &state.bootstrap_addrs)
+        && swarm.behaviour().isolation.allows_address(&peer_id, &addr)
+      {
         state.known_addresses.entry(peer_id).or_default().insert(addr.clone());
         swarm.behaviour_mut().kademlia.add_address(&peer_id, addr);
       }
@@ -415,7 +436,10 @@ fn handle_new_external_addr_of_peer(
     .iter()
     .filter(|p| matches!(p, libp2p::multiaddr::Protocol::P2pCircuit))
     .count();
-  if circuit_count <= 1 && !is_bootstrap_direct_ip(&address, &state.bootstrap_addrs) {
+  if circuit_count <= 1
+    && !is_bootstrap_direct_ip(&address, &state.bootstrap_addrs)
+    && swarm.behaviour().isolation.allows_address(&peer_id, &address)
+  {
     crate::node_log!(callbacks, 5, "NewExternalAddrOfPeer for {}: {}", peer_id, address);
     state
       .known_addresses
@@ -435,6 +459,10 @@ fn handle_mdns(
   swarm: &mut Swarm<MercuryBehaviour>,
   callbacks: &Callbacks,
 ) {
+  // Tests run several separate networks on one host, which must not discover each other either.
+  if swarm.behaviour().isolation.is_enabled() || cfg!(test) {
+    return;
+  }
   if let mdns::Event::Discovered(list) = event {
     for (peer_id, addr) in list {
       state.known_addresses.entry(peer_id).or_default().insert(addr.clone());
@@ -621,6 +649,19 @@ fn handle_kademlia(
         res
       );
     }
+    // Emitted with a record only in isolated mode, where storing it is up to us (see build_behaviour).
+    kad::Event::InboundRequest {
+      request: kad::InboundRequest::AddProvider {
+        record: Some(mut record),
+      },
+    } => {
+      let provider = record.provider;
+      let isolation = &swarm.behaviour().isolation;
+      record.addresses.retain(|a| isolation.allows_address(&provider, a));
+      if let Err(e) = swarm.behaviour_mut().kademlia.store_mut().add_provider(record) {
+        crate::node_log!(callbacks, 2, "Provider record of {} not stored: {:?}", provider, e);
+      }
+    }
     kad::Event::RoutingUpdated { peer, addresses, .. } => {
       crate::node_log!(callbacks, 5, "Kademlia RoutingUpdated for {}: {:?}", peer, addresses);
       for addr in addresses.iter() {
@@ -628,7 +669,10 @@ fn handle_kademlia(
           .iter()
           .filter(|p| matches!(p, libp2p::multiaddr::Protocol::P2pCircuit))
           .count();
-        if circuit_count <= 1 && !is_bootstrap_direct_ip(addr, &state.bootstrap_addrs) {
+        if circuit_count <= 1
+          && !is_bootstrap_direct_ip(addr, &state.bootstrap_addrs)
+          && swarm.behaviour().isolation.allows_address(&peer, addr)
+        {
           state.known_addresses.entry(peer).or_default().insert(addr.clone());
         }
       }

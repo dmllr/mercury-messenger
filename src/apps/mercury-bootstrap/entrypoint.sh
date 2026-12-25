@@ -6,6 +6,8 @@ TURN_PORT="${MERCURY_TURN_PORT:-${TURN_PORT:-}}"
 TURN_PORT_RANGE="${MERCURY_TURN_PORT_RANGE:-${TURN_PORT_RANGE:-}}"
 IDENTITY_FILE="${MERCURY_IDENTITY_FILE:-${IDENTITY_FILE:-}}"
 LOG_LEVEL="${MERCURY_LOG_LEVEL:-${LOG_LEVEL:-}}"
+ISOLATED="${MERCURY_ISOLATED:-${ISOLATED:-}}"
+BOOTSTRAP_NODES="${MERCURY_BOOTSTRAP_NODES:-${BOOTSTRAP_NODES:-}}"
 
 has_flag() {
   local flag="$1"
@@ -43,6 +45,14 @@ fi
 
 if [[ -n "$LOG_LEVEL" ]] && ! has_flag "--log-level" "$@"; then
   args+=(--log-level "$LOG_LEVEL")
+fi
+
+if [[ -n "$ISOLATED" ]] && ! has_flag "--isolated" "$@"; then
+  args+=("--isolated=$ISOLATED")
+fi
+
+if [[ -n "$BOOTSTRAP_NODES" ]] && ! has_flag "--bootstrap-nodes" "$@"; then
+  args+=("--bootstrap-nodes=$BOOTSTRAP_NODES")
 fi
 
 exec /app/mercury-bootstrap "${args[@]}" "$@"
