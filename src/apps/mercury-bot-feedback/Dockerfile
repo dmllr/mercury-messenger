@@ -9,7 +9,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
-COPY mercury-bot-bin /app/mercury-bot
+COPY mercury-bot-feedback-bin /app/mercury-bot
 RUN chmod +x /app/mercury-bot
 
 RUN mkdir -p /data/identity /data/output && \

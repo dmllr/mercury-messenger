@@ -12,7 +12,7 @@ permissions:
 jobs:
   build-native:
     name: Build linux binaries
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Check out repository
         uses: actions/checkout@v5
@@ -22,14 +22,14 @@ jobs:
       - name: Bootstrap Node
         run: |
           mkdir -p ~/.ssh
-          chmod +x src/apps/mercury-bootstrap/dockerize.sh
-          ./src/apps/mercury-bootstrap/dockerize.sh --pack
+          bash tools/packaging/dockerize.sh --target mercury-bootstrap --app-dir src/apps/mercury-bootstrap \
+            --export-bin mercury-bootstrap --pack
 
       - name: Bot
         run: |
           mkdir -p ~/.ssh
-          chmod +x src/apps/mercury-bot/dockerize.sh
-          ./src/apps/mercury-bot/dockerize.sh --pack
+          bash tools/packaging/dockerize.sh --target mercury-bot-feedback --app-dir src/apps/mercury-bot-feedback \
+            --image-name mercury-bot --pack
 
       - name: Package and rename artifacts
         run: |
@@ -51,7 +51,7 @@ jobs:
 
   build-android:
     name: Build Android APK
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Check out repository
         uses: actions/checkout@v5
@@ -111,7 +111,8 @@ jobs:
         working-directory: src/apps/android
         run: |
           chmod +x ./gradlew
-          ./gradlew assembleRelease
+          # Build one ABI at a time: all four at once exhaust the runner, which then dies without a log
+          ./gradlew assembleRelease --max-workers=1
 
       - name: Rename release APK
         run: |
@@ -143,5 +144,7 @@ jobs:
           artifacts: "release-artifacts/*"
           token: ${{ secrets.GITHUB_TOKEN }}
           allowUpdates: true
+          omitBodyDuringUpdate: true
+          omitNameDuringUpdate: true
           removeArtifacts: false
           artifactErrorsFailBuild: true
